@@ -1,0 +1,13 @@
+name: support-desk
+services:
+  redis:
+    image: redis:8
+    container_name: support-desk-redis
+    # 6380 on the host, so it never touches another Redis on 6379
+    ports:
+      - "127.0.0.1:6380:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+volumes:
+  redis-data:
