@@ -1,16 +1,21 @@
-"""The interface. Run it from this folder: streamlit run streamlit_app.py"""
+"""The interface. Run it from this folder: streamlit run streamlit_app.py --server.address localhost"""
 
+import hmac
 import time
 from datetime import datetime
 
 import streamlit as st
 
-from app import store
-from app.checkpointer import open_checkpointer
-from app.config import settings
-from app.graph import build_graph
-from app.llm import make_llm
-from app.service import DeskError, SupportDesk
+# On Streamlit Community Cloud the settings come from its Secrets page. Loading them puts them in
+# the environment, where app.config looks. On a laptop there are none, and .env is used.
+st.secrets.load_if_toml_exists()
+
+from app import store  # noqa: E402
+from app.checkpointer import open_checkpointer  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.graph import build_graph  # noqa: E402
+from app.llm import make_llm  # noqa: E402
+from app.service import DeskError, SupportDesk  # noqa: E402
 
 EXAMPLES = [
     "Refund order ORD-1001 in full, the headphones are faulty.",
@@ -38,6 +43,27 @@ def get_desk() -> SupportDesk:
     desk = SupportDesk(build_graph(llm, connection.__enter__()), settings.checkpointer)
     desk.connection = connection  # keep a reference, or Python would close it
     return desk
+
+
+def require_password() -> None:
+    """Stop here until the visitor has typed the password. Without one set, nobody gets in."""
+    if st.session_state.get("signed_in"):
+        return
+    password = settings.app_password.get_secret_value()
+    if not password:
+        st.error("Set APP_PASSWORD in backend/.env, or in Secrets when deployed. Then restart the app.")
+        st.stop()
+    _, middle, _ = st.columns([1, 2, 1])
+    with middle, st.form("sign-in"):
+        st.subheader("Support desk")
+        typed = st.text_input("Password", type="password")
+        if st.form_submit_button("Sign in", type="primary"):
+            if hmac.compare_digest(typed.encode(), password.encode()):
+                st.session_state.signed_in = True
+                st.rerun()
+            time.sleep(1)  # slows down guessing
+            st.error("That password is not right.")
+    st.stop()
 
 
 def plain(text: str) -> str:
@@ -164,16 +190,18 @@ def show_details(thread_id: str | None, view: dict | None) -> None:
             [{
                 "Order": o["order_id"], "Customer": o["customer"], "Item": o["item"], "Status": o["status"],
                 "Total": f"${o['total']:.2f}", "Refunded": f"${o['refunded']:.2f}",
-            } for o in store.find_orders()],
+            } for o in desk.orders()],
             hide_index=True,
         )
+        st.button("Reset the sample orders", on_click=desk.reset_orders)
 
 
+require_password()
 try:
     desk = get_desk()
 except Exception as e:  # a missing key or an unreachable database
     st.error(f"The app could not start. {type(e).__name__}: {plain(str(e))}")
-    st.info("Check backend/.env. For Redis, also check that Docker is running. Then reload this page.")
+    st.info("Check the settings in backend/.env or in Secrets. For Redis, also check that Docker is running. Then reload this page.")
     st.stop()
 
 thread_id = st.query_params.get("thread")

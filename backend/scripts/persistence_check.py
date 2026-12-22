@@ -51,7 +51,8 @@ if __name__ == "__main__":
     backend = sys.argv[1]
     thread = f"persistence-check-{uuid.uuid4()}"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        env = {**os.environ, "STORE_PATH": os.path.join(tmp, "store.db")}
+        env = {**os.environ, "CHECKPOINTER": "redis", "STORE_PATH": os.path.join(tmp, "store.db")}
+        # CHECKPOINTER=redis only keeps the shop in that temporary file. The checkpointer is chosen below.
         for phase in ("pause", "resume"):
             cmd = [sys.executable, "-m", "scripts.persistence_check", phase, backend, thread]
             subprocess.run(cmd, env=env, check=True, timeout=120)

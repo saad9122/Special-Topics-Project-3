@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr("")
     redis_url: SecretStr = SecretStr("redis://localhost:6380")
     store_path: Path = BACKEND_DIR / "data" / "store.db"
+    table_prefix: str = "desk_"  # for the shop's tables in Neon
+    app_password: SecretStr = SecretStr("")
     demo_model: bool = False  # use the scripted model instead of OpenRouter
     max_steps: int = 8
 

@@ -2,6 +2,7 @@
 
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -31,11 +32,23 @@ class SupportDesk:
         self._guard = threading.Lock()
         self._running: set[str] = set()
         self._errors: dict[str, str] = {}
+        self._known: set[str] = set()  # threads that exist
+        self._cache: dict[str, tuple[float, Any]] = {}
 
     # --- reading ------------------------------------------------------------
 
     def threads(self) -> list[dict[str, Any]]:
-        return store.list_threads(self.backend)
+        return self._cached("threads", lambda: store.list_threads(self.backend))
+
+    def orders(self) -> list[dict[str, Any]]:
+        return self._cached("orders", store.find_orders)
+
+    def _cached(self, name: str, read: Callable[[], Any]) -> Any:
+        """The page is redrawn often and Neon is far away, so keep lists for up to 30 seconds."""
+        saved = self._cache.get(name)
+        if not saved or time.monotonic() - saved[0] > 30:
+            saved = self._cache[name] = (time.monotonic(), read())
+        return saved[1]
 
     def view(self, thread_id: str) -> dict[str, Any]:
         # read "running" first: if the run ends in between, we only refresh once more
@@ -72,8 +85,13 @@ class SupportDesk:
         """Register a new thread and send its first message."""
         thread_id = str(uuid.uuid4())
         store.add_thread(thread_id, " ".join(text.split())[:60], self.backend)
+        self._cache.clear()
         self.send(thread_id, text)
         return thread_id
+
+    def reset_orders(self) -> None:
+        store.reset_orders()
+        self._cache.clear()
 
     def send(self, thread_id: str, text: str) -> None:
         def make_input(snap):
@@ -141,11 +159,14 @@ class SupportDesk:
                 f"The run failed ({type(e).__name__}). Finished steps are saved, so you can continue."
             )
         finally:
+            self._cache.clear()  # orders may have changed
             self._running.discard(thread_id)
 
     def _config(self, thread_id: str) -> dict[str, Any]:
-        if not store.thread_exists(thread_id, self.backend):
-            raise DeskError("This thread does not exist in this database.")
+        if thread_id not in self._known:
+            if not store.thread_exists(thread_id, self.backend):
+                raise DeskError("This thread does not exist in this database.")
+            self._known.add(thread_id)
         return {"configurable": {"thread_id": thread_id}, "recursion_limit": 60}
 
     @staticmethod

@@ -10,6 +10,7 @@ from streamlit.testing.v1 import AppTest
 
 from app import checkpointer, store
 from app.config import BACKEND_DIR, settings
+from pydantic import SecretStr
 
 
 @pytest.fixture
@@ -20,8 +21,17 @@ def page(monkeypatch):
 
     monkeypatch.setattr(checkpointer, "open_checkpointer", memory)
     monkeypatch.setattr(settings, "demo_model", True)
+    monkeypatch.setattr(settings, "app_password", SecretStr("test-only"))
     st.cache_resource.clear()
-    yield AppTest.from_file(str(BACKEND_DIR / "streamlit_app.py"), default_timeout=30).run()
+    page = AppTest.from_file(str(BACKEND_DIR / "streamlit_app.py"), default_timeout=30).run()
+    assert not page.chat_input  # nothing is shown before the password
+    page.text_input[0].set_value("wrong")
+    press(page, "Sign in")
+    assert not page.chat_input and "not right" in page.error[0].value
+    page.text_input[0].set_value("test-only")
+    press(page, "Sign in")
+    assert page.chat_input
+    yield page
     st.cache_resource.clear()
 
 
@@ -68,3 +78,9 @@ def test_reject(page):
     press(page, "Reject")
     assert store.get_order("ORD-1001")["refunded"] == 0
     assert any("REJECTED" in m.value for m in page.markdown)
+
+
+def test_no_password_set_means_no_access(page, monkeypatch):
+    monkeypatch.setattr(settings, "app_password", SecretStr(""))
+    fresh = AppTest.from_file(str(BACKEND_DIR / "streamlit_app.py"), default_timeout=30).run()
+    assert not fresh.chat_input and "APP_PASSWORD" in fresh.error[0].value
